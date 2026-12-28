@@ -116,7 +116,7 @@ def release(item_id: str, options: Iterable[str] = ()) -> None:
     """Copy an item to the Mac with the CLI, recording any error for the page.
     options: which of RELEASE_OPTIONS the person asked for, passed on as --force and so on.
     """
-    appstate.set_busy(f"release:{item_id}", "Copying to your Mac")
+    appstate.set_busy(f"release:{item_id}", "Checking and copying files")
     try:
         flags = ["--" + o.replace("_", "-") for o in RELEASE_OPTIONS if o in options]
         vmlink.cli("release", item_id, *flags, timeout=RELEASE_TIMEOUT)

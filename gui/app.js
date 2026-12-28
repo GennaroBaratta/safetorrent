@@ -50,6 +50,8 @@ function human(n) {
 
 let S = null;                 // latest server state
 const openDetails = new Set();
+const windowsReports = new Map();
+const windowsBusy = new Set();
 const forceChecked = new Set();
 
 /* ---------------- safety checks ---------------- */
@@ -129,7 +131,7 @@ function chambers(m) {
       state: pre === "OK" ? "Passed" : pre === "WARNING" ? "Warnings" : "Rejected" },
     { label: "Quarantine", cls: "", state: "Waiting" },
     { label: "Scan", cls: "", state: "Waiting" },
-    { label: "On your Mac", cls: "", state: "Not yet" },
+    { label: S.windows ? "On Windows" : "On your Mac", cls: "", state: "Not yet" },
   ];
   const st = m.status;
   if (["prechecked", "skipped"].includes(st) && pre !== "REJECTED") c[1].state = "Not started";
@@ -194,6 +196,17 @@ function actions(m) {
   if (["queued", "downloading", "scanning"].includes(st)) out.push(b("stop", st === "scanning" ? "Stop scan" : "Pause"));
   if (["incomplete", "vpn-failed", "blocked"].includes(st)) out.push(b("start", "Resume", ""));
   if (st === "downloaded") out.push(b("scan", "Scan now", ""));
+  if (S.windows && ["scanned", "released"].includes(st)) {
+    const report = windowsReports.get(m.id);
+    if (windowsBusy.has(m.id)) return "Checking in Windows…";
+    out.push(b("verify", "Verify in Windows"));
+    if (report?.allowed.includes("documents")) out.push(b("win-documents", "Export documents", ""));
+    if (report?.allowed.includes("program")) out.push(b("win-program", "Review and export software", ""));
+    if (report?.allowed.includes("sandbox")) out.push(b("sandbox", "Test in Windows Sandbox"));
+    if (st === "released") out.push(b("reveal", "Show in Explorer"));
+    out.push(b("scan", "Scan again"), b("delete", "Remove from quarantine", "danger"));
+    return out.join("");
+  }
   // Parts nothing could scan, programs nothing vouches for, or something the Mac's own
   // check held back: never a plain one-click copy.
   // Anything but CLEAN needs the same --force as the command line.
@@ -209,6 +222,25 @@ function actions(m) {
     out.push(b("delete", st === "released" ? "Remove from quarantine" : "Delete", "danger"));
   }
   return out.join("");
+}
+
+function windowsEvidence(m) {
+  const report = windowsReports.get(m.id);
+  if (!S.windows || !report) return "";
+  const trial = report.trial ? '<p>Sandbox command returned ' + esc(report.trial.exit_code) +
+    '. The trial does not change the verdict or export files.</p>' : "";
+  const files = report.files.map((file) => {
+    const sig = file.signature;
+    const signer = sig.trust ? [sig.publisher, sig.issuer, sig.certificate, sig.type, sig.trust,
+      "Revocation " + sig.revocation, "Timestamp signer " + (sig.timestampSigner || "unavailable")].filter(Boolean).join(" · ") : "";
+    const reason = file.reasons.length ? "Held · " + file.reasons.join(", ") : "Checks passed";
+    return '<p style="overflow-wrap:anywhere"><strong>' + esc(file.path) + '</strong> · ' + esc(reason) +
+      '<br>SHA-256 ' + esc(file.sha256) + '<br>Defender · ' + esc(file.defender.status) + '<br>' + esc(signer) + '</p>';
+  }).join("");
+  const help = report.allowed.length ? "" : "<p>Review the scan and independent publisher or digest policy, then verify again.</p>";
+  const changed = report.changed?.length ? "<p>Changed since last check · " + esc(report.changed.join(", ")) + "</p>" : "";
+  return '<div class="details"><strong>Windows verification</strong>' + files + changed + help + trial +
+    (report.sandbox.available ? "" : "<p>Windows Sandbox unavailable. Trials disabled.</p>") + '</div>';
 }
 
 function findingsHtml(list) {
@@ -249,6 +281,7 @@ function renderItems() {
         </div>`).join("")}</div>
       ${progressLine(m) ? `<p class="item-msg">${esc(progressLine(m))}</p>` : ""}
       ${err ? `<p class="item-msg err">${esc(err)}</p>` : ""}
+      ${windowsEvidence(m)}
       <div class="item-actions">${actions(m)}
         <button class="details-toggle" data-toggle="${esc(m.id)}" aria-expanded="${isOpen}">${isOpen ? "Hide details" : "Details"}</button>
       </div>
@@ -363,6 +396,32 @@ $("items").addEventListener("click", async (e) => {
   if (!act) return;
   const m = S.items.find((x) => x.id === id);
   if (act === "delete" && !confirm(`Delete "${m.name}" from quarantine?`)) return;
+  if (S.windows && ["verify", "sandbox", "win-documents", "win-program"].includes(act)) {
+    const report = windowsReports.get(id);
+    const exporting = act.startsWith("win-");
+    const body = {};
+    if (exporting) {
+      body.program = act === "win-program";
+      body.again = m.status === "released";
+      if (waiting(m)) {
+        if (!confirm("Skip the 24-hour wait for this export? The second scan is still required.")) return;
+        body.no_wait = true;
+      }
+    } else if (act === "sandbox") {
+      body.file_id = report.files[0].file_id;
+    }
+    windowsBusy.add(id);
+    windowsReports.delete(id);
+    renderItems();
+    try {
+      const result = await api('/api/items/' + id + '/' + (exporting ? "release" : act), body);
+      if (exporting) toast("Copied to Windows.");
+      else windowsReports.set(id, result);
+    } catch (err) { toast(err.message, true); }
+    finally { windowsBusy.delete(id); poll(); }
+    return;
+  }
+  if (S.windows) windowsReports.delete(id);
   const why = m && macHeld(m) ? `Your Mac's own check held "${m.name}" back.`
     : m && m.release_verdict === "UNSCANNED" ? "Parts of " + `"${m.name}" couldn't be virus-scanned.`
     : m && m.release_verdict === "UNVOUCHED" ? `"${m.name}" has programs no antivirus has a verdict on.`

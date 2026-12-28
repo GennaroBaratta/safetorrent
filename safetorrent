@@ -42,6 +42,9 @@ safetorrent: quarantine, scan, then release torrents
       --yes            don't ask before downloading when there are warnings
       --force          download even if the pre-check rejects it
       --no-release     keep it in quarantine even if it's clean
+  safetorrent windows-check        diagnose Windows and WSL prerequisites
+  safetorrent verify <id>          check Windows evidence without release
+  safetorrent sandbox <id> --file-id <id>   separate Windows Sandbox trial
   safetorrent list                 everything in quarantine
   safetorrent report <id>          full scan report
   safetorrent release <id> [--force] [--again] [--no-wait] [--program]
@@ -237,7 +240,7 @@ VM_LOCK="$CONF_DIR/vm.lock"
 hold_vm() {
   [[ -z "$(own_vm_lock)" ]] || return 0
   mkdir -p "$CONF_DIR"
-  take_lock "$VM_LOCK" || die "a download is already being copied to your Mac, or another safetorrent command is using the VM; try again when it's done"
+  take_lock "$VM_LOCK" || die "a download is already being copied to your computer, or another safetorrent command is using the VM; try again when it's done"
   # shellcheck disable=SC2064  # expand now: the trap runs after this function
   trap "rm -rf $(printf %q "$VM_LOCK")" EXIT
 }
@@ -511,35 +514,40 @@ hold_programs() {
   fi
 }
 
-# Windows' Mark of the Web: a Zone.Identifier stream saying ZoneId=3 (internet) on
-# every file, the flag a browser download gets. SmartScreen then checks programs before
-# they run and Office opens documents in Protected View. Also marks everything "not
-# content indexed", so Windows Search doesn't open and index it (the .noindex of a
-# Mac). WSL can't write NTFS streams itself, so Windows PowerShell does it; the folder
-# reaches it in an environment variable, never inside the script. Every file is read
-# back; fails if any lacks the mark.
-# shellcheck disable=SC2016  # PowerShell expands these
-MOTW_PS='$ErrorActionPreference = "Stop"
-$root = $env:ST_MARK_ROOT
-$mark = "[ZoneTransfer]`r`nZoneId=3`r`nReferrerUrl=about:safetorrent`r`n"
-$items = @(Get-Item -LiteralPath $root -Force) + @(Get-ChildItem -LiteralPath $root -Recurse -Force)
-foreach ($i in $items) {
-  $i.Attributes = $i.Attributes -bor [IO.FileAttributes]::NotContentIndexed
-  if (-not $i.PSIsContainer) {
-    Set-Content -LiteralPath $i.FullName -Stream Zone.Identifier -Value $mark -Encoding Ascii
-    $z = Get-Content -LiteralPath $i.FullName -Stream Zone.Identifier -Raw
-    if ($z -notmatch "ZoneId=3") { exit 3 }
-  }
+# Receive into a private Linux directory. Only the trusted parent can start the
+# native verifier, after confinement, manifest verification and final naming.
+windows_transfer() {
+  local work stage
+  work=$(mktemp -d "$CONF_DIR/windows-XXXXXXXX")
+  stage="$work/files"
+  # shellcheck disable=SC2064
+  trap "rm -rf $(printf %q "$work") $(own_vm_lock)" EXIT
+  mkdir -m 700 "$stage"
+  mkdir -p "$DOWNLOAD_DIR"
+  /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" "$stage" "$DOWNLOAD_DIR" || die "Windows staging is not isolated"
+  guest manifest "$rid" > "$work/manifest" || die "cannot get the scanned manifest"
+  guest send "$rid" </dev/null | sandboxed "$stage" /usr/bin/python3 -I "$ROOT/host/receive.py" "$stage" "$work/manifest" || die "Windows receipt failed"
+  /usr/bin/python3 -I "$ROOT/host/verify_manifest.py" "$stage" "$work/manifest" || die "manifest mismatch"
+  sandboxed "$stage" /usr/bin/python3 -I "$ROOT/host/windows/inventory.py" "$stage" "$work/manifest" "$name" > "$work/inventory" || die "Windows inventory rejected"
+  [[ "$(guest release-info "$rid")" == "$info" ]] || die "the scan changed during receipt"
+  ST_GUEST="$GUEST_SCRIPT" ST_INFO="$info" /usr/bin/python3 -I "$ROOT/host/windows/orchestrate.py" "$operation" "$work" "$DOWNLOAD_DIR" "$rid" "$verdict" "$file_id" ||
+    die "Windows held this operation. Review the report with safetorrent verify $rid"
+  if [[ "$operation" == documents || "$operation" == program ]] && ! vm_busy; then
+    ( revert_vm ) || warn "Restore failed. Run safetorrent reset."
+  fi
 }
-exit 0'
 
-mark_from_internet() {
-  local win enc
-  win=$(wslpath -w "$1") || return 1
-  enc=$(printf '%s' "$MOTW_PS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0) || return 1
-  (cd /mnt/c 2>/dev/null || true
-   ST_MARK_ROOT="$win" WSLENV="ST_MARK_ROOT${WSLENV:+:$WSLENV}" \
-     powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc" </dev/null >/dev/null)
+windows_check() {
+  local failed=0
+  /usr/bin/python3 -I "$ROOT/host/windows/orchestrate.py" check || failed=1
+  /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" || failed=1
+  [[ -e /dev/kvm && "$(cat /proc/1/comm)" == systemd ]] || { warn "Missing KVM or systemd"; failed=1; }
+  command -v bwrap >/dev/null || { warn "Missing Bubblewrap"; failed=1; }
+  [[ -x /usr/local/bin/limactl ]] || { warn "Missing Lima"; failed=1; }
+  if [[ "$failed" == 0 ]]; then
+    /usr/bin/python3 -I "$ROOT/host/gates.py" || failed=1
+  fi
+  return "$failed"
 }
 
 # Rename the staged copy to $2. files/ holds the torrent's one top-level folder (or its
@@ -553,8 +561,20 @@ final_name() {
 }
 
 release() {
+  local operation=documents file_id="" inspect=""
   local id=$1 force="" again="" no_wait="" program="" info rid status verdict auto name _at
   shift
+  if [[ "$HOST_OS" == wsl ]]; then
+    valid_id "$id" || die "invalid download id"
+    if [[ "$cmd" == verify || "$cmd" == sandbox ]]; then
+      operation=$cmd; inspect=1
+      if [[ "$cmd" == sandbox ]]; then
+        [[ $# == 2 && "$1" == --file-id && "$2" =~ ^[0-9a-f]{64}$ ]] || die "use --file-id from safetorrent verify"
+        file_id=$2; shift 2
+      fi
+      [[ $# == 0 ]] || die "unexpected verification option"
+    fi
+  fi
   for opt in "$@"; do
     case "$opt" in
       --force) force=1 ;;
@@ -564,10 +584,15 @@ release() {
       *) die "unknown option $opt" ;;
     esac
   done
+  if [[ "$HOST_OS" == wsl ]]; then
+    [[ -z "$force" ]] || die "--force cannot override Windows checks"
+    [[ -z "$program" ]] || operation=program
+    /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" || die "unverified Windows mounts"
+  fi
   hold_vm
   info=$(guest release-info "$id") || exit 1
   IFS=$'\t' read -r rid status verdict auto name _at <<< "$info"
-  if [[ "$status" == scanned && "$rid" =~ ^[0-9a-f]{6,40}$ && "$rid" == "$id"* && ! -s "$HOLD_DIR/$rid" ]]; then
+  if [[ -z "$inspect" && "$status" == scanned && "$rid" =~ ^[0-9a-f]{6,40}$ && "$rid" == "$id"* && ! -s "$HOLD_DIR/$rid" ]]; then
     lookups "$rid" || die "the VirusTotal/AI lookups for $rid didn't finish; it stays in quarantine"
     info=$(guest release-info "$id") || exit 1
     IFS=$'\t' read -r rid status verdict auto name _at <<< "$info"
@@ -580,10 +605,14 @@ release() {
   safe_name "$name" || die "the VM returned an unsafe name; not copying anything"
   case "$status" in
     scanned) ;;
-    released) [[ -n "$again" ]] || die "$rid is already on your Mac. To copy it again: safetorrent release $rid --again" ;;
+    released) [[ -n "$again$inspect" ]] || die "$rid is already on your computer. To copy it again: safetorrent release $rid --again" ;;
     *) die "$rid hasn't finished downloading and scanning (status: ${status//[^a-z-]/?})" ;;
   esac
+  if [[ "$HOST_OS" == wsl && "$operation" != verify && "$verdict" != CLEAN ]]; then
+    die "$rid stays in quarantine. Windows requires CLEAN. Review safetorrent report $rid"
+  fi
   # Only CLEAN copies without --force. A WARNING is something a check couldn't rule out.
+  if [[ "$operation" != verify ]]; then
   case "$verdict" in
     CLEAN) ;;
     WARNING) [[ -n "$force" ]] || die "$rid has warnings (see: safetorrent report $rid); it stays in quarantine. (Override: safetorrent release $rid --force)" ;;
@@ -591,6 +620,7 @@ release() {
     UNVOUCHED) [[ -n "$force" ]] || die "$rid has programs no antivirus has a verdict on (new malware looks just like this); it stays in quarantine. (Override: safetorrent release $rid --force, plus --program to copy the programs themselves)" ;;
     *) [[ -n "$force" ]] || die "$rid was $verdict; it stays in quarantine. (Override: safetorrent release $rid --force)" ;;
   esac
+  fi
 
   # Where it goes, checked before the slow part: no rescan for a drive that isn't plugged in.
   if [[ "$HOST_OS" == wsl && -z "$DOWNLOAD_DIR" ]]; then
@@ -610,8 +640,9 @@ release() {
     mountpoint -q "/mnt/$letter" || die "drive ${letter^^}: isn't available in WSL. Connect it, then run: sudo mkdir -p /mnt/$letter && sudo mount -t drvfs ${letter^^}: /mnt/$letter -o metadata,uid=$(id -u),gid=$(id -g),umask=077,fmask=077 ; $rid stays in quarantine."
   fi
 
+  if [[ -n "$inspect" ]]; then windows_transfer; return; fi
   # The day-long hold, then fresh definitions and a rescan that must agree.
-  if [[ "$status" == scanned ]]; then
+  if [[ "$status" == scanned || "$HOST_OS" == wsl ]]; then
     record_hold "$rid" "$verdict"
     local ends; ends=$(hold_ends "$rid") || die "the hold record for $rid is damaged; delete $HOLD_DIR/$rid to start the hold again"
     if (( $(date +%s) < ends )) && [[ -z "$no_wait" ]]; then
@@ -628,6 +659,11 @@ release() {
     lookups "$rid" || die "the VirusTotal/AI lookups for $rid didn't finish; it stays in quarantine"
     info=$(guest release-info "$id") || exit 1
     local again_verdict; IFS=$'\t' read -r _ _ again_verdict _ _ _ <<< "$info"
+    if [[ "$HOST_OS" == wsl ]]; then
+      local new_id new_status new_name
+      IFS=$'\t' read -r new_id new_status _ _ new_name _ <<< "$info"
+      [[ "$new_id" == "$rid" && "$new_status" == "$status" && "$new_name" == "$name" && "$again_verdict" == CLEAN ]] || die "scan identity changed or Windows rescan was not CLEAN"
+    fi
     valid_verdict "$again_verdict" || die "the VM returned bad data; not copying anything"
     # Better than before is fine. Not clean needs --force, and worse than what you were
     # shown when you gave --force needs you to look again.
@@ -637,6 +673,7 @@ release() {
     fi
   fi
 
+  if [[ "$HOST_OS" == wsl ]]; then windows_transfer; return; fi
   if [[ "$HOST_OS" == mac && "$DOWNLOAD_DIR" != *.noindex ]]; then
     warn "DOWNLOAD_DIR doesn't end in .noindex, so Spotlight will open and index what's released there. Rename it, e.g. ${DOWNLOAD_DIR%/}.noindex"
   fi
@@ -644,7 +681,7 @@ release() {
   # .noindex: Spotlight doesn't open files in here while they're still being checked.
   local lock="$DOWNLOAD_DIR/.release-$rid.lock" tmp="$DOWNLOAD_DIR/.incoming-$rid.noindex"
   local manifest="$DOWNLOAD_DIR/.incoming-$rid.manifest"
-  take_lock "$lock" || die "$rid is already being copied to your Mac."
+  take_lock "$lock" || die "$rid is already being copied to your computer."
   # shellcheck disable=SC2064  # expand now: the trap runs after these locals are gone
   trap "rm -rf $(printf %q "$tmp") $(printf %q "$manifest") $(printf %q "$lock") $(own_vm_lock)" EXIT
   rm -rf "$tmp"; mkdir "$tmp"
@@ -673,7 +710,6 @@ release() {
   # The verdict above came from the VM, and a VM something took over could lie. Check
   # again here with this Mac's own rules and macOS's code-signing tools. Same sandbox:
   # it reads the copy but can't write outside it or use the network.
-  [[ "$HOST_OS" == mac ]] || hold_programs
   echo "Checking it on this computer too…"
   local held first
   if ! held=$(sandboxed "$stage" /usr/bin/python3 -I "$ROOT/host/recheck.py" "$stage" "$name" 2>&1); then
@@ -684,26 +720,17 @@ release() {
   elif [[ -n "$held" ]]; then
     printf '%s\n' "$held"
   fi
-  # On a Mac this comes after the Mac's own check, which still reports any program a
-  # lying VM let through. On Windows it comes first: nothing there can check a Windows
-  # program's signature, so the check below holds every program back unless --force,
-  # and a normal release must have dropped them already.
-  [[ "$HOST_OS" == mac ]] && hold_programs
+  hold_programs
   # And the verdict still stands: a rescan may have finished while this was copying.
   [[ "$(guest release-info "$id")" == "$info" ]] || die "the scan result changed while copying; not copying anything. Check it with: safetorrent report $rid"
 
   # macOS's quarantine flag makes Gatekeeper check any app on first open. Set it before
   # anything is in place, and if the drive won't keep it, don't release at all: an app
   # without it would open with no check.
-  # On Windows the same job is done by the Mark of the Web (see mark_from_internet).
-  if [[ "$HOST_OS" == wsl ]]; then
-    mark_from_internet "$tmp" || die "couldn't mark the copy as downloaded from the internet (the drive holding $DOWNLOAD_DIR must be NTFS), so SmartScreen and Office wouldn't treat it as untrusted; not copying anything"
-  else
-    local qflag; qflag="0081;$(printf %x "$(date +%s)");safetorrent;"
-    if ! find "$tmp" -exec xattr -s -w com.apple.quarantine "$qflag" {} + \
-       || ! find "$tmp" -exec sh -c 'for p; do xattr -s -p com.apple.quarantine "$p" >/dev/null 2>&1 || exit 1; done' sh {} +; then
-      die "couldn't set macOS's quarantine flag on the copy (the drive holding $DOWNLOAD_DIR may not support it), so Gatekeeper wouldn't check it; not copying anything"
-    fi
+  local qflag; qflag="0081;$(printf %x "$(date +%s)");safetorrent;"
+  if ! find "$tmp" -exec xattr -s -w com.apple.quarantine "$qflag" {} + \
+     || ! find "$tmp" -exec sh -c 'for p; do xattr -s -p com.apple.quarantine "$p" >/dev/null 2>&1 || exit 1; done' sh {} +; then
+    die "couldn't set macOS's quarantine flag on the copy (the drive holding $DOWNLOAD_DIR may not support it), so Gatekeeper wouldn't check it; not copying anything"
   fi
 
   local src="$tmp/$name"
@@ -739,7 +766,7 @@ cmd_gate() {
   fresh_vm_for_job
   push
   guest vpn >/dev/null 2>&1 || true
-  echo "Checking the safety gates on your Mac…"
+  echo "Checking the safety gates on this computer…"
   /usr/bin/python3 -I "$ROOT/host/gates.py" || die "downloads are blocked until the problems above are fixed"
 }
 
@@ -883,6 +910,9 @@ main() {
   case "$cmd" in
     get) cmd_get "$@" ;;
     setup) cmd_setup ;;
+    windows-check) [[ "$HOST_OS" == wsl ]] || die "Windows via WSL only"; windows_check ;;
+    verify|sandbox) [[ "$HOST_OS" == wsl && $# -ge 1 ]] || die "Windows via WSL and a download id are required"
+             ensure_vm; release "$@" ;;
     release) [[ $# -ge 1 ]] || die "usage: safetorrent release <id> [--force]"
              ensure_vm; release "$@" ;;
     list|last) ensure_vm; guest "$cmd" ;;

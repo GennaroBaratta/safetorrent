@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -30,6 +31,7 @@ def api_state(_body: basics.Body) -> dict[str, Any]:
             "checks": [*appstate.State.health["checks"], folder],
         }
         return {
+            "windows": basics.WSL,
             "vm": appstate.State.vm,
             "health": health,
             "health_error": appstate.State.health_error,
@@ -96,6 +98,41 @@ def api_add(body: basics.Body) -> dict[str, Any]:
     return meta
 
 
+def windows_action(item_id: str, action: str, body: basics.Body) -> dict[str, Any]:
+    """Accept an opaque file ID only. Consent is a native dialog in the live operation."""
+    args = [action, item_id]
+    if action == "sandbox":
+        file_id = basics.text_field(body, "file_id")
+        if set(body) != {"file_id"} or not re.fullmatch("[0-9a-f]{64}", file_id):
+            raise basics.ApiError("Select a verified file.")
+        args.extend(["--file-id", file_id])
+    elif body:
+        raise basics.ApiError("Verification takes no options.")
+    try:
+        text = vmlink.cli(*args, timeout=workers.RELEASE_TIMEOUT)
+        for line in text.splitlines():
+            if line.startswith("{"):
+                report = json.loads(line)
+                if isinstance(report, dict) and report.get("schema") == 1 and report.get("download") == item_id:
+                    return report
+    except (ValueError, subprocess.TimeoutExpired) as exc:
+        raise basics.ApiError("Windows verification failed.") from exc
+    raise basics.ApiError("Missing Windows evidence.")
+
+
+def reveal(item_id: str) -> None:
+    """Reveal only an existing item inside the configured destination."""
+    item = next((m for m in appstate.State.items if m["id"] == item_id), None)
+    target = item and item.get("released_to")
+    # From the VM, so untrusted: only ever reveal something inside the downloads folder.
+    if not isinstance(target, str) or not target.startswith("/"):
+        raise basics.ApiError("That download isn't on this computer anymore.")
+    resolved = Path(target).resolve()
+    if configfile.download_dir().resolve() not in resolved.parents or not resolved.exists():
+        raise basics.ApiError("That download isn't on this computer anymore.")
+    basics.show_in_file_manager(resolved, select=True)
+
+
 def item_action(item_id: str, action: str, body: basics.Body) -> dict[str, Any]:
     """Run a per-item action from the page: start, scan, stop, delete, release or reveal."""
     if not re.fullmatch(r"[0-9a-f]{6,40}", item_id):
@@ -114,19 +151,15 @@ def item_action(item_id: str, action: str, body: basics.Body) -> dict[str, Any]:
     elif action == "delete":
         vmlink.guest("purge", item_id)
         appstate.State.auto_released.discard(item_id)
+    elif basics.WSL and action in ("verify", "sandbox"):
+        return windows_action(item_id, action, body)
     elif action == "release":
+        if basics.WSL and (body.get("force") or set(body) - {"program", "again", "no_wait"}):
+            raise basics.ApiError("Windows requires verification. Use Verify first.")
         appstate.State.auto_released.add(item_id)
         workers.release(item_id, [o for o in workers.RELEASE_OPTIONS if body.get(o) is True])
     elif action == "reveal":
-        item = next((m for m in appstate.State.items if m["id"] == item_id), None)
-        target = item and item.get("released_to")
-        # From the VM, so untrusted: only ever reveal something inside the downloads folder.
-        if not isinstance(target, str) or not target.startswith("/"):
-            raise basics.ApiError("That download isn't on your Mac anymore.")
-        resolved = Path(target).resolve()
-        if configfile.download_dir().resolve() not in resolved.parents or not resolved.exists():
-            raise basics.ApiError("That download isn't on your Mac anymore.")
-        basics.show_in_file_manager(resolved, select=True)
+        reveal(item_id)
     else:
         raise basics.ApiError("Unknown action.")
     workers.refresh_items()

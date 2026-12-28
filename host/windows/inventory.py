@@ -15,15 +15,31 @@ from host.windows import policy
 OLE = bytes.fromhex("d0cf11e0a1b11ae1")
 
 
+def installer(path: Path, ext: str, head: bytes) -> bool:
+    """Distinguish PE images by COFF flags and Windows Installer by storage class."""
+    with path.open("rb") as stream:
+        if ext in ("exe", "dll") and head.startswith(b"MZ"):
+            stream.seek(int.from_bytes(head[60:64], "little"))
+            header = stream.read(24)
+            flags = int.from_bytes(header[22:24], "little")
+            return header.startswith(b"PE\0\0") and bool(flags & 2) and bool(flags & 0x2000) == (ext == "dll")
+        if ext == "msi" and head.startswith(OLE):
+            shift = int.from_bytes(head[30:32], "little")
+            if shift in (9, 12):
+                sector = int.from_bytes(head[48:52], "little")
+                stream.seek(((1 + sector) << shift) + 80)
+                return stream.read(16) == bytes.fromhex("84100c0000000000c000000000000046")
+    return False
+
+
 def kind(path: Path, original: str, final: str) -> str:
     """Recognize software even across a rename. Never accept disguised executables."""
     import stguest as st
+
     ext = st.ext_of(final)
     head = st.read_head(path)
-    if ext == st.ext_of(original) and ext in {"dll", "exe"} and head.startswith(b"MZ"):
+    if ext == st.ext_of(original) and installer(path, ext, head):
         return str(ext)
-    if ext == st.ext_of(original) == "msi" and head.startswith(OLE):
-        return "msi"
     if head.startswith((*programs.PROGRAM_MAGIC, *programs.VM_ONLY, OLE, b"MSCF")) or any(
         programs.is_program_name(n)
         or st.ext_of(n) in st.ARCHIVES
