@@ -67,6 +67,12 @@ def native(case):
         output = root / "published"
         output.mkdir()
         ntfs.volume(output)
+        if case == "W05":
+            harmless = stage / "unsigned.exe"
+            harmless.write_bytes(b"Not a program. SafeTorrent signature test.")
+            sig = evidence.signature(harmless)
+            require(sig["trust"] in {"unsigned", "invalid"}, "unsigned_file_not_held")
+            return sig
         if case in PINS:
             pin = PINS[case]
             file = FIXTURES / pin["name"]
@@ -83,6 +89,7 @@ def native(case):
             return interruption(copy, output, entry)
         report = {"operation": root.name, "download": "abcdef0123", "files": [entry]}
         bridge.collect(stage, report)
+        evidence.reconfirm(copy, entry["defender"])
         actions = policy.decide([entry], "CLEAN", pins, False)
         require(actions == (["program"] if pins else ["documents"]), "unexpected_native_hold")
         if not pins:
@@ -137,7 +144,9 @@ def fast():
 def wsl(distro, mode, run):
     """Run only the diagnostic or the dedicated WSL lab harness."""
     command = ["wsl.exe", "-d", distro, "--exec", "/bin/bash", "./safetorrent", "windows-check"]
-    if mode != "Preflight":
+    if mode == "Receipt":
+        command = [*command[:4], "/usr/bin/python3", "-I", "e2e/windows_receipt.py"]
+    elif mode != "Preflight":
         command = [*command[:4], "/usr/bin/python3", "-I", "e2e/windows_lab.py", mode, run]
     result = subprocess.run(command, capture_output=True, timeout=10800, check=False)
     if mode == "Preflight":
@@ -198,6 +207,14 @@ def main(mode, distro, run):
     }
     if mode == "Fast":
         attempt(report, "W05-W12", "simulated", "All portable Windows tests pass", fast)
+    elif mode == "Receipt":
+        attempt(
+            report,
+            "W02/W03/W04/W10",
+            "WSL receipt",
+            "Confined tar, manifest, type and hash",
+            lambda: wsl(distro, mode, run),
+        )
     elif mode == "Fixtures":
         attempt(report, "W03/W04/W10", "fixture", "Pinned files available", fixtures)
     else:
@@ -207,14 +224,16 @@ def main(mode, distro, run):
         except (OSError, subprocess.SubprocessError, ValueError):
             report["defender"] = {"active": False}
         if mode == "Native":
-            for case in ("W02", "W03", "W04", "W09", "W10"):
+            for case in ("W02", "W03", "W04", "W05", "W09", "W10"):
                 attempt(
                     report,
                     case,
                     "native",
-                    "Verify NTFS and Defender or interruption recovery"
-                    if case not in PINS
-                    else "Verify pinned fixture and signature without execution",
+                    {
+                        "W02": "Scan a document and verify its published Internet marker",
+                        "W05": "Reject unsigned placeholder data",
+                        "W09": "Refuse collisions and mutations, replay the journal",
+                    }.get(case, "Verify pinned fixture and signature without execution"),
                     lambda c=case: native(c),
                 )
         else:

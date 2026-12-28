@@ -166,6 +166,11 @@ def main(mode, run):
         observations[case] = check_release(state, resume)
         lab.purge(state["id"])
         require(state["id"] not in lab.item_ids())
+    # The work name is a validated random identifier in this dedicated lab.
+    lab.vm(f"systemctl stop {lab.WEB_UNIT} 2>/dev/null || true")
+    cleanup = f"import shutil; shutil.rmtree({lab.WORK!r})"
+    lab.vm(f"python3 -c {lab.sh_quote(cleanup)}")
+    shutil.rmtree(conf.parents[1])
     return observations
 
 
