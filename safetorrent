@@ -48,9 +48,9 @@ safetorrent: quarantine, scan, then release torrents
   safetorrent list                 everything in quarantine
   safetorrent report <id>          full scan report
   safetorrent release <id> [--force] [--again] [--no-wait] [--program]
-                                   copy to your Mac, a day after the scan and after a rescan
+                                   copy to your computer, a day after the scan and after a rescan
                                    with fresh definitions (--no-wait skips the day).
-                                   Only CLEAN copies without --force;
+                                   Windows requires CLEAN and native checks. On macOS only,
                                    WARNING, UNVOUCHED, UNSCANNED, SUSPICIOUS and INFECTED
                                    all need it. --again if it's already been copied.
                                    Programs stay in the VM unless you add --program, and so
@@ -274,6 +274,9 @@ lima_new_enough() {
 }
 
 ensure_vm() {
+  if [[ "$HOST_OS" == wsl ]]; then
+    /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" || die "unverified Windows mounts"
+  fi
   command -v limactl >/dev/null || die "Lima isn't installed. Run: safetorrent setup"
   lima_new_enough || die "Lima 2.3.0 or later is needed to keep the VM away from your computer's services. Run: safetorrent setup"
   case "$(vm_status)" in
@@ -288,6 +291,7 @@ ensure_vm() {
 # path on this Mac) never goes in either. Commented-out lines count: an old key is a key.
 vm_config() {
   grep -vE '^[#[:space:]]*(export[[:space:]]+)?(VT_API_KEY|ANTHROPIC_API_KEY|DOWNLOAD_DIR)[[:space:]]*=' "$CONF" || true
+  if [[ "$HOST_OS" == wsl ]]; then printf '\nWINDOWS_NATIVE=yes\n'; fi
 }
 
 # Copy the agent, config and any extra files into the VM's inbox (~/st-in).
@@ -514,6 +518,12 @@ hold_programs() {
   fi
 }
 
+receive_scanned() {
+  local stage=$1 manifest=$2 rid=$3
+  guest send "$rid" </dev/null | sandboxed "$stage" \
+    /usr/bin/python3 -I "$ROOT/host/receive.py" "$stage" "$manifest" || die "not copying anything"
+}
+
 # Receive into a private Linux directory. Only the trusted parent can start the
 # native verifier, after confinement, manifest verification and final naming.
 windows_transfer() {
@@ -526,7 +536,7 @@ windows_transfer() {
   mkdir -p "$DOWNLOAD_DIR"
   /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" "$stage" "$DOWNLOAD_DIR" || die "Windows staging is not isolated"
   guest manifest "$rid" > "$work/manifest" || die "cannot get the scanned manifest"
-  guest send "$rid" </dev/null | sandboxed "$stage" /usr/bin/python3 -I "$ROOT/host/receive.py" "$stage" "$work/manifest" || die "Windows receipt failed"
+  receive_scanned "$stage" "$work/manifest" "$rid"
   /usr/bin/python3 -I "$ROOT/host/verify_manifest.py" "$stage" "$work/manifest" || die "manifest mismatch"
   sandboxed "$stage" /usr/bin/python3 -I "$ROOT/host/windows/inventory.py" "$stage" "$work/manifest" "$name" > "$work/inventory" || die "Windows inventory rejected"
   [[ "$(guest release-info "$rid")" == "$info" ]] || die "the scan changed during receipt"
@@ -587,7 +597,6 @@ release() {
   if [[ "$HOST_OS" == wsl ]]; then
     [[ -z "$force" ]] || die "--force cannot override Windows checks"
     [[ -z "$program" ]] || operation=program
-    /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" || die "unverified Windows mounts"
   fi
   hold_vm
   info=$(guest release-info "$id") || exit 1
@@ -605,7 +614,11 @@ release() {
   safe_name "$name" || die "the VM returned an unsafe name; not copying anything"
   case "$status" in
     scanned) ;;
-    released) [[ -n "$again$inspect" ]] || die "$rid is already on your computer. To copy it again: safetorrent release $rid --again" ;;
+    released)
+      if [[ -z "$again$inspect" ]]; then
+        [[ "$HOST_OS" != wsl ]] || die "$rid is already exported. Use --again to request another check."
+        die "$rid is already on your Mac. To copy it again: safetorrent release $rid --again"
+      fi ;;
     *) die "$rid hasn't finished downloading and scanning (status: ${status//[^a-z-]/?})" ;;
   esac
   if [[ "$HOST_OS" == wsl && "$operation" != verify && "$verdict" != CLEAN ]]; then
@@ -695,8 +708,7 @@ release() {
     [[ -x /usr/bin/sandbox-exec ]] || die "macOS's sandbox-exec is missing, so nothing can be copied out of the VM safely"
   fi
   local stage; stage=$(cd "$tmp" && pwd -P)   # the sandbox matches real paths (/private/var…)
-  guest send "$rid" </dev/null | sandboxed "$stage" \
-    /usr/bin/python3 -I "$ROOT/host/receive.py" "$stage" "$manifest" || die "not copying anything"
+  receive_scanned "$stage" "$manifest" "$rid"
   # receive.py never creates anything else, but this is the last gate before your Mac:
   # a symlink could point at ~/.ssh or ~/Library.
   [[ -z "$(find "$tmp" ! -type f ! -type d -print -quit)" ]] || die "the copy contained symlinks or special files; not copying anything"
@@ -815,6 +827,10 @@ cmd_get() {
   echo
   valid_verdict "$verdict" || die "the VM returned bad data"
   record_hold "$id" "$verdict"   # the day counts from the scan, whatever it found
+  if [[ "$HOST_OS" == wsl ]]; then
+    echo "Kept in quarantine. Review the Windows checks with: safetorrent verify $id"
+    return
+  fi
   if [[ "$verdict" == CLEAN && "$auto" == auto ]]; then
     echo "Clean. It's held until $(when "$(hold_ends "$id")"), then rescanned with fresh definitions and copied by: safetorrent release $id"
   elif [[ "$verdict" == CLEAN ]]; then

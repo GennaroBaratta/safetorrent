@@ -170,7 +170,11 @@ def after_lookups(
     if meta.get("sha256"):
         fetching.set_phase(d, meta, "Checking the publisher's checksum")
         findings += verify_checksum(d, meta["sha256"])
-        trust_checksum(findings, frozenset(meta.get("unpacked") or []))
+        if cfg.get("WINDOWS_NATIVE") == "yes":
+            # A publisher digest is evidence only for that file. Keep scan gaps and inner findings.
+            trust_checksum([f for f in findings if not f.get("unscanned")])
+        else:
+            trust_checksum(findings, frozenset(meta.get("unpacked") or []))
     # After the checksum, so only programs nothing else vouched for are checked or looked up.
     fetching.set_phase(d, meta, "Checking Windows signatures")
     findings += codesign.authenticode_vouch(d, findings)
