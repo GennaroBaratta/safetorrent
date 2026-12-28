@@ -1,0 +1,24 @@
+{
+  "W03": {
+    "name": "python-3.13.7-amd64.exe",
+    "url": "https://www.python.org/ftp/python/3.13.7/python-3.13.7-amd64.exe",
+    "source": "https://github.com/microsoft/winget-pkgs/blob/master/manifests/p/Python/Python/3/13/3.13.7/Python.Python.3.13.installer.yaml",
+    "sha256": "b12e2e82461ac8e51fc43289050bc8eb937a32d84ce4d242e2c88258c37cf2bb",
+    "publisher": "CN=Python Software Foundation, O=Python Software Foundation, L=Beaverton, S=Oregon, C=US"
+  },
+  "W04": {
+    "name": "node-v22.17.0-x64.msi",
+    "url": "https://nodejs.org/dist/v22.17.0/node-v22.17.0-x64.msi",
+    "source": "https://nodejs.org/dist/v22.17.0/SHASUMS256.txt",
+    "sha256": "896ff4a1aff30468e93e77a8884bb1aec466df7febf08daaa1d22dd5e4b14756",
+    "publisher": "CN=OpenJS Foundation, O=OpenJS Foundation, L=San Francisco, S=California, C=US"
+  },
+  "W10": {
+    "name": "gh.exe",
+    "url": "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_windows_amd64.zip",
+    "source": "https://api.github.com/repos/cli/cli/releases/tags/v2.106.0",
+    "archive_sha256": "d406f442ca0baa3d3e9c695e9cded1aa48e67dad3294b8947e5ab84f980b4844",
+    "sha256": "478be94eef02a4e71d2858b886f6f224494be0cc728668b7071a8e0a05fcaf7a",
+    "publisher": "CN=\"GitHub, Inc.\", O=\"GitHub, Inc.\", L=San Francisco, S=California, C=US"
+  }
+}

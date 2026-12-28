@@ -172,14 +172,15 @@ def fixtures(scratch: Path) -> dict:
     return out
 
 
-def build(work: Path, port: int) -> None:
+def build(work: Path, port: int, selected=None) -> None:
     if work.exists():
         shutil.rmtree(work)
     www, torrents, scratch = work / "www", work / "torrents", work / "scratch"
     for p in (www, torrents, scratch):
         p.mkdir(parents=True)
     manifest = {}
-    for name, files in fixtures(scratch).items():
+    cases = fixtures(scratch) if selected is None else selected
+    for name, files in cases.items():
         blob = b""
         entries = []
         hashes = {}

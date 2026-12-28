@@ -32,6 +32,7 @@ SAFETORRENT = ROOT / "safetorrent"
 VM = "safetorrent"
 # On the quarantine disk: every job restores the system disk, which would wipe it.
 WORK = "/srv/quarantine/.st-e2e"
+WEB_UNIT = "st-e2e-web"
 PORT = 8731
 INTERNET = os.environ.get("SAFETORRENT_E2E_INTERNET") == "1"
 REAL_CONF_DIR = Path.home() / ".config" / "safetorrent"
@@ -141,8 +142,8 @@ def setUpModule():
 def serve_fixtures(check=True) -> subprocess.CompletedProcess:
     """Start the web server the local torrents download from, inside the VM."""
     return vm(
-        "systemctl stop st-e2e-web 2>/dev/null; systemctl reset-failed st-e2e-web 2>/dev/null; "
-        f"systemd-run --quiet --unit st-e2e-web -p User=nobody -p WorkingDirectory={WORK}/www "
+        f"systemctl stop {WEB_UNIT} 2>/dev/null; systemctl reset-failed {WEB_UNIT} 2>/dev/null; "
+        f"systemd-run --quiet --unit {WEB_UNIT} -p User=nobody -p WorkingDirectory={WORK}/www "
         f"python3 -m http.server --bind 127.0.0.1 {PORT}",
         check=check,
         timeout=30,
