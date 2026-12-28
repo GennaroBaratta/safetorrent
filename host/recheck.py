@@ -44,9 +44,7 @@ MAX_CODE_ITEMS = 500
 # What a double-click in Finder runs, or installs, with no code signature to check.
 CLICK_TO_RUN = {"command", "tool", "jar", "workflow", "action", "shortcut", "fileloc"}
 TIMEOUT = 120
-# On Windows (WSL) Apple's tools don't exist and Mac programs don't run. What matters is
-# what Windows runs; nothing here can check an Authenticode signature (yet), so every
-# Windows program is unvouched and a `release --program` needs --force for it.
+# On WSL only the native verifier may satisfy the provisional signature finding.
 WINDOWS = os.environ.get("SAFETORRENT_HOST_OS") == "wsl"
 WINDOWS_MAGIC = tuple(m for m, desc in st.EXEC_MAGIC if "Windows" in desc)
 
@@ -233,8 +231,8 @@ def windows_runnables(stage: Path, files: list[tuple[str, int]]) -> list[dict[st
                 st.finding(
                     st.WARN,
                     rel,
-                    "Windows runs or installs this, and nothing here can check its signature, "
-                    "so nothing on your PC vouches for it",
+                    "Windows software requires native signature and origin verification",
+                    code="windows_signature_required",
                     unvouched=True,
                 )
             )
