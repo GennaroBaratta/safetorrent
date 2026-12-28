@@ -372,6 +372,30 @@ def sh(*cmd: str, timeout: int = TIMEOUT) -> str:
     return res.stdout if res.returncode == 0 else ""
 
 
+def disk_facts(vm_dir: str, host_os: str) -> tuple[str, str, bool]:
+    """Read Lima metadata as the disk owner. Its directories may be mode 0700."""
+    if not vm_dir or not Path(vm_dir).is_absolute():
+        return "", "", False
+    directory = Path(vm_dir)
+    if host_os == "wsl":
+        owner = ("sudo", "-n", "-u", VM_USER, "-H", "--")
+        sealed = str(directory / "diffdisk.sealed")
+        return (
+            sh(*owner, "/usr/bin/cat", "--", str(directory / "lima.yaml")),
+            sh(*owner, "/usr/bin/cat", "--", str(directory / "sealed-at")),
+            sh(*owner, "/usr/bin/find", sealed, "-maxdepth", "0", "-type", "f", "-print").strip() == sealed,
+        )
+    try:
+        yaml = (directory / "lima.yaml").read_text(errors="replace")
+    except OSError:
+        yaml = ""
+    try:
+        timestamp = (directory / "sealed-at").read_text()
+        return yaml, timestamp, (directory / "diffdisk.sealed").is_file()
+    except OSError:
+        return yaml, "", False
+
+
 def main() -> int:
     """Gather the facts, run the gates and print any failures; exit status 1 means blocked."""
     home = Path(os.environ.get("HOME", "~")).expanduser()
@@ -382,14 +406,7 @@ def main() -> int:
             vm_uid = str(pwd.getpwnam(VM_USER).pw_uid)
     conf_dir = home / ".config" / "safetorrent"
     vm_dir = sh("limactl", "list", "--format", "{{.Dir}}", VM).strip()
-    try:
-        vm_yaml = (Path(vm_dir) / "lima.yaml").read_text(errors="replace") if vm_dir else ""
-    except OSError:
-        vm_yaml = ""
-    try:
-        sealed_at = (Path(vm_dir) / "sealed-at").read_text() if vm_dir else ""
-    except OSError:
-        sealed_at = ""
+    vm_yaml, sealed_at, sealed_exists = disk_facts(vm_dir, host_os)
     try:
         wg_conf = (conf_dir / "wg0.conf").read_text(errors="replace")
     except OSError:
@@ -403,7 +420,7 @@ def main() -> int:
         mac_ip=sh("/usr/bin/curl" if host_os == "mac" else "curl", "-4", "-s", "--max-time", "15", IP_URL),
         mac_now=time.time(),
         sealed_at=sealed_at,
-        sealed_exists=bool(vm_dir) and (Path(vm_dir) / "diffdisk.sealed").is_file(),
+        sealed_exists=sealed_exists,
         revert_failed=(conf_dir / "revert-failed").exists(),
         host_os=host_os,
         host_fw=sh("sudo", "-n", "/usr/sbin/nft", "list", "table", "inet", "safetorrent") if host_os == "wsl" else "",

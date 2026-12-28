@@ -53,9 +53,20 @@ with `wsl --terminate SafeTorrentLab`. Reopen it from the checkout with
 ./safetorrent setup
 # Reopen the lab shell and repeat setup if it reports a group change.
 ./safetorrent vpn-import /path/to/your-lab-wireguard.conf
-./safetorrent windows-check
+./safetorrent update
 ./safetorrent gate
+./safetorrent windows-check
 ~~~
+
+Without an imported profile, Windows setup seals the provisioned base VM.
+Downloads stay blocked. The guest DNS firewall requires a live tunnel for
+signature and package updates. Check the update and gate results before
+starting the acceptance runs. The VPN must run inside the guest and use a
+different public exit from the host. A Windows VPN application alone cannot
+satisfy these checks. Use a dedicated Linux WireGuard file from a trusted
+provider with a P2P location and an IPv4 endpoint. Keep it outside the checkout.
+Lima's private directories can stay mode 0700. The CLI and the gates check
+the system disk, seal and configuration as the VM account.
 
 Use a lab VPN profile. See [upstream configuration](../config.example).
 The upstream setup uses Linux sudo to install QEMU, Lima, nftables and Bubblewrap,

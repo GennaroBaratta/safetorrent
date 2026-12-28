@@ -128,8 +128,8 @@ vm_age_days() {
 # where the file system doesn't record it.
 file_born() {
   if [[ "$HOST_OS" == mac ]]; then stat -f %B "$1" 2>/dev/null; return; fi
-  local t; t=$(stat -c %W "$1" 2>/dev/null) || return 1
-  if [[ "$t" == 0 || "$t" == - ]]; then stat -c %Y "$1" 2>/dev/null; else echo "$t"; fi
+  local t; t=$(vmfs stat -c %W "$1" 2>/dev/null) || return 1
+  if [[ "$t" == 0 || "$t" == - ]]; then vmfs stat -c %Y "$1" 2>/dev/null; else echo "$t"; fi
 }
 file_mtime() {
   if [[ "$HOST_OS" == mac ]]; then stat -f %m "$1" 2>/dev/null; else stat -c %Y "$1" 2>/dev/null; fi
@@ -170,9 +170,19 @@ clone_file() {
 # Lima 2.3 calls the VM's system disk "disk"; older versions called it "diffdisk".
 # The sealed copy is always diffdisk.sealed.
 sys_disk() {
-  if [[ -f "$1/disk" ]]; then echo "$1/disk"
-  elif [[ -f "$1/diffdisk" ]]; then echo "$1/diffdisk"
+  if vmfs test -f "$1/disk"; then echo "$1/disk"
+  elif vmfs test -f "$1/diffdisk"; then echo "$1/diffdisk"
   fi
+}
+
+same_disk_size() {
+  local before after
+  if [[ "$HOST_OS" == wsl ]]; then
+    before=$(vmfs stat -c %s "$1") && after=$(vmfs stat -c %s "$2") || return 1
+  else
+    before=$(wc -c < "$1") && after=$(wc -c < "$2") || return 1
+  fi
+  [[ -n "$before" && "$before" == "$after" ]]
 }
 
 seal_vm() {
@@ -181,8 +191,10 @@ seal_vm() {
   [[ -n "${disk:-}" ]] || die "can't find the VM's disk to seal"
   echo "Sealing the VM's system disk…"
   limactl stop "$VM" >/dev/null 2>&1 || true
+  [[ "$(vm_status)" == Stopped ]] || die "couldn't stop the VM to seal it"
   vmfs rm -f "$dir/diffdisk.sealing"
   clone_file "$disk" "$dir/diffdisk.sealing" || die "couldn't seal the VM's disk"
+  same_disk_size "$disk" "$dir/diffdisk.sealing" || die "couldn't verify the sealed disk size"
   vmfs mv -f "$dir/diffdisk.sealing" "$dir/diffdisk.sealed"
   date +%s | vmfs tee "$dir/sealed-at" >/dev/null
   rm -f "$REVERT_FAILED"
@@ -199,7 +211,7 @@ vm_busy() {
 revert_vm() {
   local dir disk; dir=$(vm_dir)
   [[ -n "$dir" ]] && disk=$(sys_disk "$dir")
-  if [[ -z "$dir" || -z "${disk:-}" || ! -f "$dir/diffdisk.sealed" ]]; then
+  if [[ -z "$dir" || -z "${disk:-}" ]] || ! vmfs test -f "$dir/diffdisk.sealed"; then
     mkdir -p "$CONF_DIR"; touch "$REVERT_FAILED"
     die "the VM has no sealed system disk to go back to. Run: safetorrent rebuild"
   fi
@@ -209,7 +221,7 @@ revert_vm() {
   [[ "$(vm_status)" == Stopped ]] || die "couldn't stop the VM to restore it; downloads stay blocked"
   vmfs rm -f "$dir/diffdisk.restoring"
   if ! { clone_file "$dir/diffdisk.sealed" "$dir/diffdisk.restoring" && vmfs mv -f "$dir/diffdisk.restoring" "$disk"; } \
-     || [[ "$(wc -c < "$disk")" != "$(wc -c < "$dir/diffdisk.sealed")" ]]; then
+     || ! same_disk_size "$disk" "$dir/diffdisk.sealed"; then
     die "couldn't restore the VM's sealed disk; downloads stay blocked until it works (safetorrent reset) or the VM is rebuilt"
   fi
   limactl start "$VM" >/dev/null 2>&1 || die "the VM didn't start after restoring it; downloads stay blocked"
@@ -919,6 +931,13 @@ cmd_setup() {
   push
   bold "Checking the VM…"
   guest doctor || true
+  # With no imported tunnel, the guest DNS firewall blocks every updater.
+  # Seal the provisioned base so the first update can start from a clean disk.
+  if [[ "$HOST_OS" == wsl && ! -s "$CONF_DIR/wg0.conf" ]]; then
+    seal_vm
+    warn "Base VM sealed. Downloads remain blocked. Run safetorrent vpn-import <file>, then safetorrent update and safetorrent gate."
+    return 0
+  fi
   bold "Installing the scanning tools and rules, then sealing the VM…"
   guest update || true
   seal_vm

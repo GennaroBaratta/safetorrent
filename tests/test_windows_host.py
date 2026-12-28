@@ -101,6 +101,32 @@ class FirewallGate(unittest.TestCase):
         self.assertFalse(any("host firewall" in p for p in mac))
 
 
+class LimaDiskFacts(unittest.TestCase):
+    def test_private_lima_metadata_is_read_as_vm_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sealed = str(Path(tmp) / "diffdisk.sealed")
+            with mock.patch.object(gates, "sh", side_effect=[WSL_YAML, "1234", sealed + "\n"]) as run:
+                self.assertEqual(gates.disk_facts(tmp, "wsl"), (WSL_YAML, "1234", True))
+            for call in run.call_args_list:
+                self.assertEqual(call.args[:6], ("sudo", "-n", "-u", "safetorrent-vm", "-H", "--"))
+            self.assertEqual(
+                run.call_args_list[2].args[6:], ("/usr/bin/find", sealed, "-maxdepth", "0", "-type", "f", "-print")
+            )
+
+    def test_unavailable_owner_never_falls_back_to_operator_files(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gates, "sh", return_value=""):
+            (Path(tmp) / "lima.yaml").write_text(WSL_YAML)
+            (Path(tmp) / "sealed-at").write_text("1234")
+            (Path(tmp) / "diffdisk.sealed").touch()
+            self.assertEqual(gates.disk_facts(tmp, "wsl"), ("", "", False))
+            self.assertEqual(gates.disk_facts(tmp, "mac"), (WSL_YAML, "1234", True))
+
+    def test_missing_lima_directory_does_not_invoke_sudo(self):
+        with mock.patch.object(gates, "sh") as run:
+            self.assertEqual(gates.disk_facts("", "wsl"), ("", "", False))
+            run.assert_not_called()
+
+
 class LimaConfigGate(unittest.TestCase):
     def test_wsl_needs_qemu_and_the_fixed_ssh_port(self):
         self.assertIsNone(gates.vm_config_gate(WSL_YAML, "wsl"))
