@@ -19,6 +19,7 @@ import ipaddress
 import os
 import pwd
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -380,10 +381,13 @@ def disk_facts(vm_dir: str, host_os: str) -> tuple[str, str, bool]:
     if host_os == "wsl":
         owner = ("sudo", "-n", "-u", VM_USER, "-H", "--")
         sealed = str(directory / "diffdisk.sealed")
+        # GNU find tries to return to the NTFS checkout, which this user must
+        # never be able to enter. stat reads just the given inode, without -L.
+        mode = sh(*owner, "/usr/bin/stat", "-c", "%f", "--", sealed).strip()
         return (
             sh(*owner, "/usr/bin/cat", "--", str(directory / "lima.yaml")),
             sh(*owner, "/usr/bin/cat", "--", str(directory / "sealed-at")),
-            sh(*owner, "/usr/bin/find", sealed, "-maxdepth", "0", "-type", "f", "-print").strip() == sealed,
+            bool(re.fullmatch(r"[0-9a-f]{4}", mode)) and stat.S_ISREG(int(mode, 16)),
         )
     try:
         yaml = (directory / "lima.yaml").read_text(errors="replace")

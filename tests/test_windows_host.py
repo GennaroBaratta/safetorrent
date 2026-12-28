@@ -105,13 +105,17 @@ class LimaDiskFacts(unittest.TestCase):
     def test_private_lima_metadata_is_read_as_vm_owner(self):
         with tempfile.TemporaryDirectory() as tmp:
             sealed = str(Path(tmp) / "diffdisk.sealed")
-            with mock.patch.object(gates, "sh", side_effect=[WSL_YAML, "1234", sealed + "\n"]) as run:
+            with mock.patch.object(gates, "sh", side_effect=["81b4\n", WSL_YAML, "1234"]) as run:
                 self.assertEqual(gates.disk_facts(tmp, "wsl"), (WSL_YAML, "1234", True))
             for call in run.call_args_list:
                 self.assertEqual(call.args[:6], ("sudo", "-n", "-u", "safetorrent-vm", "-H", "--"))
-            self.assertEqual(
-                run.call_args_list[2].args[6:], ("/usr/bin/find", sealed, "-maxdepth", "0", "-type", "f", "-print")
-            )
+            self.assertEqual(run.call_args_list[0].args[6:], ("/usr/bin/stat", "-c", "%f", "--", sealed))
+
+    def test_require_regular_seal_inode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for mode in ("a1ff", "41ed", "unreadable", ""):
+                with mock.patch.object(gates, "sh", side_effect=[mode, WSL_YAML, "1234"]):
+                    self.assertEqual(gates.disk_facts(tmp, "wsl"), (WSL_YAML, "1234", False))
 
     def test_unavailable_owner_never_falls_back_to_operator_files(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gates, "sh", return_value=""):
