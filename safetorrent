@@ -240,7 +240,10 @@ VM_LOCK="$CONF_DIR/vm.lock"
 hold_vm() {
   [[ -z "$(own_vm_lock)" ]] || return 0
   mkdir -p "$CONF_DIR"
-  take_lock "$VM_LOCK" || die "a download is already being copied to your computer, or another safetorrent command is using the VM; try again when it's done"
+  if ! take_lock "$VM_LOCK"; then
+    [[ "$HOST_OS" != wsl ]] || die "another SafeTorrent operation is using the VM. Try again when it finishes."
+    die "a download is already being copied to your Mac, or another safetorrent command is using the VM; try again when it's done"
+  fi
   # shellcheck disable=SC2064  # expand now: the trap runs after this function
   trap "rm -rf $(printf %q "$VM_LOCK")" EXIT
 }
@@ -274,11 +277,11 @@ lima_new_enough() {
 }
 
 ensure_vm() {
+  command -v limactl >/dev/null || die "Lima isn't installed. Run: safetorrent setup"
+  lima_new_enough || die "Lima 2.3.0 or later is needed to keep the VM away from your computer's services. Run: safetorrent setup"
   if [[ "$HOST_OS" == wsl ]]; then
     /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" || die "unverified Windows mounts"
   fi
-  command -v limactl >/dev/null || die "Lima isn't installed. Run: safetorrent setup"
-  lima_new_enough || die "Lima 2.3.0 or later is needed to keep the VM away from your computer's services. Run: safetorrent setup"
   case "$(vm_status)" in
     Running) ;;
     Stopped) echo "Starting the safetorrent VM…"; limactl start "$VM" >/dev/null 2>&1 ;;

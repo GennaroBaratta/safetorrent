@@ -83,6 +83,8 @@ def run(request: dict[str, Any]) -> int:
     if not native:
         sys.exit("error: Install Windows Python 3.11+ and make python.exe available in WSL.")
     script = translate(Path(__file__).with_name("bridge.py").resolve())
+    if script.startswith("\\\\"):
+        sys.exit("error: Install SafeTorrent on a trusted NTFS volume. Windows may block scripts from WSL shares.")
     with subprocess.Popen(
         [native, "-I", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8"
     ) as child:

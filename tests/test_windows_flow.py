@@ -59,7 +59,7 @@ class Sandbox(unittest.TestCase):
         ):
             policy.decide.return_value = ["sandbox"]
             request = {"source": "source", "guest": "CLEAN", "pins": {}, "file_id": "known"}
-            report = {"action": "sandbox", "operation": "a", "files": [{"file_id": "known"}]}
+            report = {"action": "sandbox", "operation": "a", "files": [{"file_id": "known", "path": "app.exe"}]}
             bridge.perform(request, report, Path("."))
             wsb.trial.assert_called_once()
             consent.return_value = False
@@ -74,7 +74,7 @@ class Sandbox(unittest.TestCase):
 
     def test_launch_timeout_does_not_run_locally(self):
         with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "stage" / "sample.exe"
+            path = Path(d) / ("op-" + "0" * 32) / "sample.exe"
             path.parent.mkdir()
             path.write_bytes(b"test")
             with (

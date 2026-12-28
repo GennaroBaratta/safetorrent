@@ -145,7 +145,8 @@ def recover(journal: Path) -> None:
 def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
     """Require a new interactive session, verified mapping and guest digest before launch."""
     instance = str(uuid.uuid4())
-    journal = path.parent.parent / "sandbox.json"
+    stage = next(p for p in path.parents if re.fullmatch("op-[0-9a-f]{32}", p.name))
+    journal = stage.parent / "sandbox.json"
     recover(journal)
     if instance in sessions():
         raise ValueError("sandbox_id_collision")
@@ -158,7 +159,7 @@ def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
         raise ValueError("cancelled")
     if not evidence.call("clipboard", Path(marker)).get("match"):
         raise ValueError("clipboard_sentinel_missing")
-    share = path.parent / "trial"
+    share = stage / "trial"
     share.mkdir()
     with path.open("rb") as src, (share / "sample.exe").open("xb") as dst:
         import shutil

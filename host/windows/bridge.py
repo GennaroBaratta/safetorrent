@@ -80,7 +80,7 @@ def perform(request: policy.Row, report: policy.Row, stage: Path) -> None:
         raise ValueError("evidence_expired")
     ntfs.tree(root, rows)
     if action == "sandbox":
-        sandbox.trial(root, rows[0], report)
+        sandbox.trial(stage / rows[0]["path"], rows[0], report)
         return
     journal = stage.parent / (report["download"] + ".json")
     ntfs.publish(root, Path(request["destination"]), rows, journal)
@@ -145,6 +145,8 @@ def main() -> int:
             report["sandbox"] = sandbox.capabilities()
             report["defender"] = evidence.call("protection")
             report["ready"] = evidence.active(report["defender"])
+            if not report["ready"]:
+                raise ValueError("defender_unavailable")
         else:
             execute(request, report)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
