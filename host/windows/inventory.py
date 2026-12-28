@@ -17,11 +17,11 @@ OLE = bytes.fromhex("d0cf11e0a1b11ae1")
 
 def kind(path: Path, original: str, final: str) -> str:
     """Recognize software even across a rename. Never accept disguised executables."""
-    st = programs.st
+    import stguest as st
     ext = st.ext_of(final)
     head = st.read_head(path)
     if ext == st.ext_of(original) and ext in {"dll", "exe"} and head.startswith(b"MZ"):
-        return ext
+        return str(ext)
     if ext == st.ext_of(original) == "msi" and head.startswith(OLE):
         return "msi"
     if head.startswith((*programs.PROGRAM_MAGIC, *programs.VM_ONLY, OLE, b"MSCF")) or any(
