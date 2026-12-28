@@ -59,7 +59,11 @@ class Sandbox(unittest.TestCase):
         ):
             policy.decide.return_value = ["sandbox"]
             request = {"source": "source", "guest": "CLEAN", "pins": {}, "file_id": "known"}
-            report = {"action": "sandbox", "operation": "a", "files": [{"file_id": "known", "path": "app.exe"}]}
+            report = {
+                "action": "sandbox",
+                "operation": "a",
+                "files": [{"file_id": "known", "path": "app.exe", "defender": {}}],
+            }
             bridge.perform(request, report, Path("."))
             wsb.trial.assert_called_once()
             consent.return_value = False

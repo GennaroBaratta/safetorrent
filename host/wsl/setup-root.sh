@@ -20,6 +20,8 @@ id "$me" >/dev/null
   exit 1
 }
 
+/usr/bin/python3 -I "$HERE/../windows/mounts.py" --configuration
+
 echo "Installing QEMU, bubblewrap and nftables…"
 DEBIAN_FRONTEND=noninteractive apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-x86 qemu-utils ovmf bubblewrap nftables curl >/dev/null

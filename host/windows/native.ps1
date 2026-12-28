@@ -114,9 +114,20 @@ try {
     $answer = switch ($request.action) {
         'protection' { Read-Protection }
         'scan' { Invoke-FileScan $request.path }
+        'events' {
+            @{events=@(Read-Evidence $request.path ([long]$request.first)); failed=$false; protection=(Read-Protection)}
+        }
         'signature' { Read-Signature $request.path }
         'private' { New-PrivateFolder $request.path }
         'platform' { Read-Platform }
+        'confirm' {
+            if (![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
+                throw 'No interactive session'
+            }
+            Add-Type -AssemblyName PresentationFramework
+            $choice = [Windows.MessageBox]::Show($request.path, 'SafeTorrent', 'YesNo', 'Warning', 'No')
+            @{yes=($choice -eq 'Yes')}
+        }
         'clipboard' { @{match=((Get-Clipboard -Raw) -ceq $request.path)} }
         default { throw 'unsupported request' }
     }

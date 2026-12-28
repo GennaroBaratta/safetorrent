@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import ctypes
 import json
 import os
 import re
@@ -16,7 +15,7 @@ from typing import Any
 
 from host.windows import evidence, ntfs, policy
 
-DISABLED = ("Networking", "ClipboardRedirection", "AudioInput", "VideoInput", "PrinterRedirection", "VGpu")
+DISABLED = ("Networking", "ClipboardRedirection", "AudioInput", "VideoInput", "PrinterRedirection", "vGPU")
 GUEST = r"C:\SafeTorrent"
 GUID = re.compile(r"(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b")
 # No paths, commands or arguments from the browser, VM or file name.
@@ -63,8 +62,7 @@ def config(folder: Path) -> str:
 
 def ask(text: str) -> bool:
     """Default to No. Consent lives only inside this Windows process."""
-    win: Any = ctypes
-    return bool(win.windll.user32.MessageBoxW(None, text, "SafeTorrent", 0x00040134) == 6)
+    return evidence.call("confirm", text, timeout=120).get("yes") is True
 
 
 def cli() -> Path:
@@ -112,9 +110,10 @@ def capabilities() -> policy.Row:
 def sessions() -> set[str]:
     """Treat unreadable inventory as a failure, never an empty inventory."""
     data = json.loads(wsb("list", "--raw").stdout)
-    if not isinstance(data, (dict, list)):
+    ids = set(GUID.findall(json.dumps(data).lower()))
+    if not isinstance(data, (dict, list)) or (data and not ids):
         raise ValueError("wsb_list_unverified")
-    return set(GUID.findall(json.dumps(data).lower()))
+    return ids
 
 
 def guest(instance: str, script: str, digest: str, timeout: int) -> int:
@@ -142,14 +141,8 @@ def recover(journal: Path) -> None:
         journal.unlink()
 
 
-def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
-    """Require a new interactive session, verified mapping and guest digest before launch."""
-    instance = str(uuid.uuid4())
-    stage = next(p for p in path.parents if re.fullmatch("op-[0-9a-f]{32}", p.name))
-    journal = stage.parent / "sandbox.json"
-    recover(journal)
-    if instance in sessions():
-        raise ValueError("sandbox_id_collision")
+def clipboard(instance: str) -> str:
+    """Require the operator's benign sentinel without replacing or saving clipboard contents."""
     marker = "ST-" + instance[:8]
     if not ask(
         "Set your Windows clipboard to this harmless text before continuing: "
@@ -159,6 +152,18 @@ def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
         raise ValueError("cancelled")
     if not evidence.call("clipboard", Path(marker)).get("match"):
         raise ValueError("clipboard_sentinel_missing")
+    return marker
+
+
+def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
+    """Require a new interactive session, verified mapping and guest digest before launch."""
+    instance = str(uuid.uuid4())
+    stage = next(p for p in reversed(path.parents) if re.fullmatch("op-[0-9a-f]{32}", p.name))
+    journal = stage.parent / "sandbox.json"
+    recover(journal)
+    if instance in sessions():
+        raise ValueError("sandbox_id_collision")
+    marker = clipboard(instance)
     share = stage / "trial"
     share.mkdir()
     with path.open("rb") as src, (share / "sample.exe").open("xb") as dst:
@@ -168,7 +173,12 @@ def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
     if ntfs.digest(share / "sample.exe") != row["sha256"]:
         raise ValueError("identity_changed")
     started = time.monotonic()
-    record: dict[str, Any] = {"instance": instance, "configuration": config(Path("PRIVATE")), "status": "starting"}
+    record: dict[str, Any] = {
+        "instance": instance,
+        "operation": stage.name,
+        "configuration": config(Path("PRIVATE")),
+        "status": "starting",
+    }
     report["trial"] = record
     ntfs.atomic_json(journal, record)
     try:
@@ -177,7 +187,8 @@ def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
             raise ValueError("sandbox_session_unverified")
         wsb("connect", "--id", instance, timeout=60)
         record["probe"] = guest(instance, CHECK, row["sha256"], 60)
-        if record["probe"] != 37 or instance not in sessions():
+        clipboard_matches = evidence.call("clipboard", Path(marker)).get("match")
+        if not clipboard_matches or record["probe"] != 37 or instance not in sessions():
             raise ValueError("sandbox_isolation_unverified")
         if not ask(
             "Confirm in the new Sandbox window that protected client is active, devices are disabled, "
@@ -189,6 +200,9 @@ def trial(path: Path, row: policy.Row, report: policy.Row) -> None:
             raise ValueError("sandbox_expired")
         record["exit_code"] = guest(instance, RUN, row["sha256"], 300)
         record["status"] = "guest_command_returned"
+    except ValueError:
+        record["status"] = "refused"
+        raise
     except subprocess.TimeoutExpired:
         record["status"] = "timeout"
         raise

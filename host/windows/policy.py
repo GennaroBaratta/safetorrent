@@ -92,6 +92,8 @@ def decide(files: list[Row], guest: str, pins: Row, sandbox: bool) -> list[str]:
     kinds = {f["kind"] for f in files}
     for row in files:
         row["reasons"] = failures(row, pins)
+        if row["kind"] in {"exe", "msi", "dll"}:
+            row["origin"] = origin(row, pins.get(row["path"], {})) or ["matched"]
         if guest != "CLEAN":
             row["reasons"].append("guest_not_clean")
         if "dll" in kinds and not kinds & {"exe", "msi"}:

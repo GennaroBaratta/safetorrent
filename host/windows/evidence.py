@@ -13,12 +13,12 @@ from host.windows import policy
 SCRIPT = Path(__file__).with_name("native.ps1")
 
 
-def call(action: str, path: Path | None = None, timeout: int = 90) -> dict[str, Any]:
+def call(action: str, path: Path | str | None = None, timeout: int = 90, *, first: int = 0) -> dict[str, Any]:
     """Run a bounded Windows PowerShell process without profiles or command interpolation."""
     exe = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     result = subprocess.run(
         [str(exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(SCRIPT)],
-        input=json.dumps({"action": action, "path": str(path)}).encode("ascii"),
+        input=json.dumps({"action": action, "path": str(path), "first": first}).encode("ascii"),
         capture_output=True,
         check=True,
         timeout=timeout,
@@ -79,6 +79,15 @@ def scan(path: Path) -> policy.Row:
         return {"status": "unavailable"}
     except (KeyError, ValueError, TypeError):
         return {"status": "incomplete"}
+
+
+def reconfirm(path: Path, previous: policy.Row) -> None:
+    """Reopen the event window after operator consent and reject late alerts or lost evidence."""
+    result = correlate(call("events", path, first=int(previous["start"]) - 1))
+    if result["status"] != "no_threat_detected" or any(
+        result[field] != previous[field] for field in ("scan", "start", "end")
+    ):
+        raise ValueError("defender_evidence_changed")
 
 
 def interpret(info: policy.Row) -> policy.Row:

@@ -57,12 +57,12 @@ safetorrent: quarantine, scan, then release torrents
                                    do disk images (.iso, .dmg...) and archives with programs in them
   safetorrent resume <id>          continue a stopped download
   safetorrent rescan <id>          scan again (e.g. after `update`)
-  safetorrent lookups <id>         redo the VirusTotal/AI lookups (made from the Mac; keys never enter the VM)
+  safetorrent lookups <id>         redo the VirusTotal/AI lookups (on the host, keys never enter the VM)
   safetorrent purge <id>|all       delete from quarantine
   safetorrent vpn                  show VPN status and the IP peers see
   safetorrent vpn-import <file>    swap in a new Proton WireGuard file (rolls back if it fails)
   safetorrent health               the safety checks that must pass before downloading
-  safetorrent gate                 the same checks decided on this Mac (VPN, leak test, isolation)
+  safetorrent gate                 the same checks decided on the host (VPN, leak test, isolation)
   safetorrent stop <id>            pause a download (also: pause <id>)
   safetorrent gui                  open the web app
   safetorrent update               refresh virus definitions + VM security updates, then re-seal
@@ -624,6 +624,9 @@ release() {
       fi ;;
     *) die "$rid hasn't finished downloading and scanning (status: ${status//[^a-z-]/?})" ;;
   esac
+  if [[ "$HOST_OS" == wsl && ( "$verdict" == INFECTED || "$verdict" == SUSPICIOUS || "$verdict" == UNSCANNED ) ]]; then
+    die "$rid is $verdict. No Windows copy will be prepared. See safetorrent report $rid"
+  fi
   if [[ "$HOST_OS" == wsl && "$operation" != verify && "$verdict" != CLEAN ]]; then
     die "$rid stays in quarantine. Windows requires CLEAN. Review safetorrent report $rid"
   fi
@@ -961,7 +964,7 @@ main() {
         else warn "  ✖ Windows: bubblewrap is missing, so nothing can be copied out of the VM (safetorrent setup)"; fi
         if sudo -n /usr/sbin/nft list table inet safetorrent >/dev/null 2>&1; then echo "  ✓ Windows: the host firewall keeps the VM off local addresses"
         else warn "  ✖ Windows: the host firewall isn't loaded (sudo systemctl restart safetorrent-firewall)"; fi
-        if command -v powershell.exe >/dev/null; then echo "  ✓ Windows: released files can get the Mark of the Web"
+        if command -v powershell.exe >/dev/null; then echo "  Windows interop found. Run safetorrent windows-check for native verification."
         else warn "  ✖ Windows: powershell.exe isn't reachable (WSL interop off?), so nothing can be released"; fi
       elif [[ -x /usr/bin/sandbox-exec ]]; then echo "  ✓ Mac: copies out of the VM are unpacked in a sandbox"
       else warn "  ✖ Mac: sandbox-exec is missing, so nothing can be copied out of the VM"; fi

@@ -75,6 +75,8 @@ def perform(request: policy.Row, report: policy.Row, stage: Path) -> None:
         report["confirmed"] = confirm(report)
         if not report["confirmed"]:
             raise ValueError("cancelled")
+    for row in rows:
+        evidence.reconfirm(stage / row["path"], row["defender"])
     exchange(recheck=report["operation"])
     if time.monotonic() - begun > 900 or not evidence.active(evidence.call("protection")):
         raise ValueError("evidence_expired")
@@ -144,8 +146,8 @@ def main() -> int:
         if request["action"] == "check":
             report["sandbox"] = sandbox.capabilities()
             report["defender"] = evidence.call("protection")
-            report["ready"] = evidence.active(report["defender"])
-            if not report["ready"]:
+            report["defender_ready"] = evidence.active(report["defender"])
+            if not report["defender_ready"]:
                 raise ValueError("defender_unavailable")
         else:
             execute(request, report)

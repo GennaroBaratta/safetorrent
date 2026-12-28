@@ -7,6 +7,7 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import shutil
 import stat
 from collections.abc import Iterator
@@ -248,7 +249,7 @@ def workspace(folder: Path, op: str) -> Iterator[Path]:
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         for old in home.glob("op-*"):
             plain(old)
-            if old.is_dir() and len(old.name) == 35:
+            if old.is_dir() and re.fullmatch("op-[a-f0-9]{32}", old.name):
                 shutil.rmtree(old)
         stage = home / ("op-" + op)
         stage.mkdir()

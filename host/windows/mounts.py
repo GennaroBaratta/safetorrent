@@ -73,7 +73,7 @@ def denied(root: Path, folder: Path) -> None:
                 "-I",
                 "-c",
                 PROBE,
-                str(os.getuid()),
+                str(os.getuid()),  # pylint: disable=no-member  # Only run by WSL.
                 str(root),
                 str(folder),
                 marker.name,
@@ -111,7 +111,11 @@ def verify(extra: list[Path]) -> None:
 def main() -> int:
     """Fail closed on unreadable configuration, missing privilege or inconclusive probes."""
     try:
-        verify([Path(s) for s in sys.argv[1:]])
+        if sys.argv[1:] == ["--configuration"]:
+            if not configured(Path("/etc/wsl.conf").read_text()):
+                raise ValueError("before setup, add metadata,umask=077,fmask=077 to [automount] in the lab distro")
+        else:
+            verify([Path(s) for s in sys.argv[1:]])
     except (OSError, ValueError, configparser.Error, subprocess.TimeoutExpired) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__ + " while testing Windows mount access"
         print(f"Drive isolation failed: {reason}", file=sys.stderr)
