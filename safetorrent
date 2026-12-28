@@ -821,14 +821,10 @@ cmd_setup() {
          if ! id "$VM_USER" >/dev/null 2>&1 || [[ ! -x /usr/local/bin/limactl ]] || ! command -v bwrap >/dev/null \
             || [[ ! -f /etc/sudoers.d/safetorrent ]]; then
            bold "Installing what safetorrent needs on Windows (asks for your Linux password once)…"
-           local out
-           out=$(sudo bash "$ROOT/host/wsl/setup-root.sh" "$(id -un)") || die "the Windows setup didn't finish"
-           if [[ "$out" == *RESTART_WSL* ]]; then
-             bold "Done. Windows drives are now private to you, which takes a WSL restart: run 'wsl --shutdown' in Windows, reopen Ubuntu, and run safetorrent setup again."
-             exit 0
-           fi
+           sudo bash "$ROOT/host/wsl/setup-root.sh" "$(id -un)" || die "the Windows setup didn't finish"
            id -nG | grep -qw "$VM_USER" || { bold "Close this Ubuntu window and open a new one (group change), then run safetorrent setup again."; exit 0; }
-         fi ;;
+         fi
+         /usr/bin/python3 -I "$ROOT/host/windows/mounts.py" || die "Windows drives are not private" ;;
     *) die "safetorrent's host side runs on macOS, or on Windows inside WSL (Ubuntu)" ;;
   esac
   if ! command -v limactl >/dev/null; then

@@ -6,7 +6,7 @@
 #  - creates safetorrent-vm, the Linux user the VM runs as (no password, no sudo);
 #  - installs the host firewall that keeps that user off local and private addresses;
 #  - lets you run things as safetorrent-vm, and read the firewall, without a password;
-#  - makes Windows drives under /mnt readable by you only, not by safetorrent-vm.
+#  - refuses setup until the operator configures private mounts in the lab distro.
 set -euo pipefail
 LIMA_VERSION=2.3.1
 VM_USER=safetorrent-vm
@@ -61,14 +61,5 @@ SUDO
 chmod 440 /etc/sudoers.d/safetorrent
 visudo -cf /etc/sudoers.d/safetorrent >/dev/null
 
-# Windows drives: only you (the first WSL user) can read or write them, so a process
-# running as safetorrent-vm can't reach your Windows files through /mnt. Takes effect
-# after 'wsl --shutdown'.
-if ! grep -q 'safetorrent' /etc/wsl.conf 2>/dev/null; then
-  if grep -q '^\[automount\]' /etc/wsl.conf 2>/dev/null; then
-    echo "Note: /etc/wsl.conf already has an [automount] section; add umask=077,fmask=077 to its options yourself." >&2
-  else
-    printf '\n# safetorrent: Windows drives readable by you only\n[automount]\noptions = "metadata,umask=077,fmask=077"\n' >> /etc/wsl.conf
-    echo "RESTART_WSL"
-  fi
-fi
+# Never rewrite automount options in a shared development distro.
+runuser -u "$me" -- /usr/bin/python3 -I "$HERE/../windows/mounts.py"

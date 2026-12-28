@@ -111,7 +111,7 @@ def holds_program(fh: IO[bytes], name: str = "", depth: int = 0) -> bool:
     ext = st.ext_of(name)
     fh.seek(0)
     if head.startswith(VM_ONLY):
-        return False
+        return WINDOWS
     is_archive = st.head_kind(head) == "archive" or ext in st.ARCHIVES
     opener = next((o for magic, o in SQUEEZED if head.startswith(magic)), lzma.open if ext == "lzma" else None)
     if not is_archive and opener is None:
@@ -141,6 +141,8 @@ def zip_holds_program(fh: IO[bytes], depth: int, *, starts_with_file: bool) -> b
         for info in limited(z.infolist()):
             if is_program_name(info.filename):
                 return True
+            if WINDOWS and info.flag_bits & 1:
+                return True
             if info.is_dir() or info.flag_bits & 1:
                 continue
             with z.open(info) as member:
@@ -163,6 +165,8 @@ def member_is_program(name: str, fh: IO[bytes] | None, size: int | None, depth: 
         return False
     head = fh.read(HEAD)
     if head.startswith(PROGRAM_MAGIC) or st.head_kind(head) == "image":
+        return True
+    if WINDOWS and (st.head_kind(head) == "archive" or st.ext_of(name) in st.ARCHIVES):
         return True
     if st.head_kind(head) != "archive" or st.ext_of(name) in st.ZIP_DOCUMENTS:
         return False

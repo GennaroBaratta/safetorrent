@@ -411,6 +411,10 @@ def main() -> int:
         host_ps=sh("ps", "-eo", "user:32=,comm=") if host_os == "wsl" else "",
         wg_conf=wg_conf,
     )
+    if host_os == "wsl":
+        probe = Path(__file__).parent / "windows" / "mounts.py"
+        if subprocess.run(["/usr/bin/python3", "-I", str(probe)], check=False).returncode:
+            problems.append("Windows drive isolation is unverified. Check the mount probe above.")
     for p in problems:
         print(f"  ✖ {p}", file=sys.stderr)
     return 1 if problems else 0

@@ -26,11 +26,19 @@ def fail(msg: str) -> NoReturn:
     sys.exit(1)
 
 
+def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Never collapse two claims for one file."""
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError("duplicate manifest path")
+    return entries
+
+
 def load(path: str) -> dict[str, Any]:
     """Load the manifest JSON (a map of relative path to SHA-256)."""
     try:
         with open(path, "rb") as fh:
-            data = json.loads(fh.read().decode())
+            data = json.loads(fh.read().decode(), object_pairs_hook=unique)
     except (OSError, ValueError) as e:
         fail(f"the record of what was scanned can't be read ({e})")
     ok = isinstance(data, dict) and all(
