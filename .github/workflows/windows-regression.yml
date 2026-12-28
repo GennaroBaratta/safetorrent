@@ -1,0 +1,33 @@
+name: Windows fork regression
+on:
+  push:
+    branches: [feat/windows-native-verification]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'GennaroBaratta/safetorrent'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        revision: [e752c928c2a437084076c2f6971abed6c03bea94, branch]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision == 'branch' && github.sha || matrix.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Upstream tests and Windows policy
+        run: |
+          python -m pip install pikepdf
+          if [ "$RUNNER_OS" = macOS ]; then
+            LC_ALL=en_US.UTF-8 python -m unittest discover -s tests -v
+          else
+            python -m unittest discover -s tests -p 'test_windows*.py' -v
+            python -m unittest discover -s tests -p 'test_gui_release.py' -v
+          fi
